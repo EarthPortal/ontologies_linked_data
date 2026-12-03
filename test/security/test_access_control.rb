@@ -160,6 +160,15 @@ class TestAccessControl < LinkedData::TestCase
     end
   end
 
+  # A curator also reads the private ontologies (to curate them); a librarian who is not allowed still can not
+  def test_curator_reads_the_private_ontologies
+    assert @@restricted_ont.read_restricted?
+    assert @@restricted_ont.readable?(@@curator)
+    @@restricted_sub.ontology.bring(*LinkedData::Models::Ontology.goo_attrs_to_load)
+    assert @@restricted_sub.readable?(@@curator)
+    refute @@restricted_ont.readable?(@@user)
+  end
+
   # A librarian who does not administer the ontology still can not save it
   def test_librarian_can_not_save_another_ontology
     refute @@user2.curator?

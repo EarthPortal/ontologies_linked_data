@@ -24,6 +24,9 @@ module LinkedData::Security
     def readable?(user)
       return false if user.nil?
       return true if user.admin?
+      # Curation (CURATOR role): a curator reads the private ontologies too, to curate their metadata
+      # (the read restrictions only concern the ontologies and what is based on them, e.g. their submissions)
+      return true if user.respond_to?(:curator?) && user.curator?
       return true unless read_restricted?
       allowed_user_ids = allowed_user_ids(:read_access)
       allowed_user_ids.include?(user.id)
