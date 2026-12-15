@@ -155,6 +155,23 @@ class TestResolveReifiedDefinitions < LinkedData::TestOntologyCommon
     RequestStore.store[:requested_lang] = nil
   end
 
+  def test_index_resolved_definition
+    cls = class_to_index(submission, REIFIED_CONCEPT)
+
+    definitions = Array(cls.index_doc[:definition])
+    assert_equal 1, definitions.length, 'only the text is indexed, not the node URI'
+    assert definitions.first.to_s.start_with?(EXPECTED_TEXT_START)
+
+    LinkedData::Models::Class.indexBatch([cls])
+    LinkedData::Models::Class.indexCommit
+    res = LinkedData::Models::Class.search('*:*', { fq: "resource_id:\"#{REIFIED_CONCEPT}\"" })
+    assert_equal 1, res['response']['numFound']
+    assert res['response']['docs'].first['definition'].first.start_with?(EXPECTED_TEXT_START)
+  ensure
+    LinkedData::Models::Class.unindexByQuery("resource_id:\"#{REIFIED_CONCEPT}\"")
+    LinkedData::Models::Class.indexCommit
+  end
+
   # The other half of the pattern: only the definition properties lead to a
   # reified definition. A concept whose resources are ordinary SKOS links keeps
   # no definition out of them - the labels sitting on a broader concept or on a
@@ -177,6 +194,17 @@ class TestResolveReifiedDefinitions < LinkedData::TestOntologyCommon
     LEAKED_TEXTS.each do |text, link|
       refute_includes resolved, text, "#{link} of #{LINKED_CONCEPT} is not a reified definition"
     end
+  end
+
+  def class_to_index(sub, concept)
+    sub.bring(ontology: [:acronym])
+    RequestStore.store[:requested_lang] = :ALL
+    query = LinkedData::Models::Class.find(RDF::URI.new(concept)).in(sub).include(:unmapped)
+    cls = query.first
+    LinkedData::Models::Class.map_attributes(cls, query.equivalent_predicates, include_languages: true)
+    cls
+  ensure
+    RequestStore.store[:requested_lang] = nil
   end
 
   def definition_objects(sub, concept)

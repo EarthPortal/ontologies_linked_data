@@ -283,6 +283,9 @@ module LinkedData
 
             if cur_val.is_a?(Hash) # Multi language
               if multi_language_fields.include?(att)
+                cur_val = text_by_language(cur_val)
+                next if cur_val.empty?
+
                 doc[att] = cur_val.values.flatten # index all values of each language
                 cur_val.each { |lang, values| doc["#{att}_#{lang.to_s.gsub('@', '')}".to_sym] = values } # index values per language
               else
@@ -318,6 +321,15 @@ module LinkedData
         end
 
         doc
+      end
+
+      def text_by_language(values_by_language)
+        values_by_language.each_with_object({}) do |(lang, values), text|
+          kept = Array(values).reject { |value| value.is_a?(RDF::Resource) }
+          next if kept.empty?
+
+          text[lang] = values.is_a?(Array) ? kept : kept.first
+        end
       end
 
       def properties_for_indexing()
