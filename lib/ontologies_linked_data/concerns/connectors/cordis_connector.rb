@@ -4,28 +4,24 @@ module Connectors
   class CordisConnector < BaseConnector
     private
 
+    # the project pages (base_url/<id>) don't return XML anymore, projects are found by ID with the search
     def build_url
-      if @params[:id]
-        base_url = connector_config[:base_url] 
-        "#{base_url}/#{@params[:id]}"
-      else
-        connector_config[:search_url]
-      end
+      connector_config[:search_url]
     end
 
     def build_params(project_id = nil, project_acronym = nil)
       if project_id
-        { format: 'xml' }
+        id = project_id.to_s.strip
+        raise ConnectorError, "The CORDIS project ID must be a number" unless id.match?(/\A\d+\z/)
+
+        { q: "contenttype='project' AND id='#{id}'", p: 1, num: 10, format: 'xml' }
       elsif project_acronym
-        acronym = project_acronym.to_s.strip
+        acronym = sanitize_term(project_acronym)
         raise ConnectorError, "Acronym must be at least 3 characters long" if acronym.length < 3
         
-        query = "contenttype='project'"
-        query += " AND (acronym='#{acronym}*' OR acronym='* #{acronym}*' OR acronym='*-#{acronym}*' OR acronym='*_#{acronym}*')"
-        # query += " AND (acronym='#{acronym}*')"
-
+        # CORDIS matches the words of the acronym and ranks the exact match first, wildcards return no results
         {
-          q: query,
+          q: "contenttype='project' AND acronym='#{acronym}'",
           p: 1,
           num: 10,
           format: 'xml'
@@ -38,8 +34,8 @@ module Connectors
     def map_single_project(xml_project)
       project = LinkedData::Models::Project.new
       
-      project.source = connector_config[:source]
-      project.type = connector_config[:project_type]
+      project.source = connector_key
+      project.projectType = connector_config[:project_type]
       raw_acronym = xml_project.elements['acronym']&.text
       if raw_acronym
         project.acronym = raw_acronym.upcase.gsub(' ', '-')
@@ -80,7 +76,6 @@ module Connectors
         end
       end
       
-      keyword_field = connector_config[:keyword_field] 
       project.keywords = extract_keywords(xml_project)
       
       grant_number = connector_config[:grant_number]
@@ -95,11 +90,8 @@ module Connectors
         project.organization = organization
       end
       
-      funder_id = connector_config[:funder]
-      if funder_id
-        project.funder = RDF::URI.new(funder_id)
-      end
-      
+      project.funder = configured_funder
+
       project.ontologyUsed = []
       
       project
@@ -109,19 +101,7 @@ module Connectors
       begin
         doc = REXML::Document.new(xml_data)
         
-        if doc.elements['project'] && @params[:id]
-          project_element = doc.elements['project']
-          
-          if !project_element || !project_element.elements[connector_config[:grant_number]]&.text
-            raise ProjectNotFoundError, "No projects found matching search criteria"
-          end
-          
-          project = map_single_project(project_element)
-          return {
-            totalCount: 1,
-            collection: [project]
-          }
-        elsif doc.elements['response']
+        if doc.elements['response']
           total_hits = doc.elements['response/result/header/totalHits']&.text.to_i
           
           if total_hits == 0
@@ -166,36 +146,21 @@ module Connectors
     end
     
     def extract_keywords(xml_project)
-      keywords_text = xml_project.elements['keywords']&.text
+      keywords_text = xml_project.elements[connector_config[:keyword_field] || 'keywords']&.text
       return [] unless keywords_text
-      keywords_text.split(',').map(&:strip)
+      # CORDIS projects separate their keywords with commas or semicolons
+      keywords_text.split(/[,;]/).map(&:strip).reject(&:empty?)
     end
 
     def extract_coordinator(xml_project)
-      coordinator = REXML::XPath.first(xml_project, ".//relations/associations/organization[@type='coordinator']")
-      
-      if coordinator
-        return {
-          name: coordinator.elements['legalName']&.text,
-          homepage: coordinator.elements['address/url']&.text
-        }
-      end
-      
-      # Fallback to the original coordinator extraction if available
-      coord_xpath = connector_config[:coordinator_xpath]
-      if coord_xpath
-        coord = REXML::XPath.first(xml_project, coord_xpath)
-        if coord
-          name_element = connector_config[:coordinator_name_element]
-          url_element = connector_config[:coordinator_url_element]
-          
-          return {
-            name: coord.elements[name_element]&.text,
-            homepage: coord.elements[url_element]&.text
-          }
-        end
-      end
-      nil
+      xpath = connector_config[:organization_xpath] || ".//relations/associations/organization[@type='coordinator']"
+      coordinator = REXML::XPath.first(xml_project, xpath)
+      return nil unless coordinator
+
+      {
+        name: coordinator.elements[connector_config[:organization_name_element] || 'legalName']&.text,
+        homepage: coordinator.elements[connector_config[:organization_url_element] || 'address/url']&.text
+      }
     end
   end
 end
